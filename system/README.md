@@ -49,9 +49,12 @@ first and backed up to `/var/backups/dotfiles-system-<timestamp>/`.
   the CLI bound to `Mod+Shift+B`; `battery-threshold` enforces the ThinkPad
   charge window from `battery-threshold.conf`.
 - **USB**: `usb-automount` + `@.service` + udev rule mounts flash drives and
-  external disks by size/rotational hint (`usb-automount.conf`). udev does not
-  mount; it only asks systemd for the unit, because systemd 262 sandboxes
-  udev away from mount(2).
+  external disks by size/rotational hint (`usb-automount.conf`). Each volume
+  gets its own directory `<label>-<uuid8>` under the base (`/mnt/usb`,
+  `/mnt/eksternal`, `/mnt/sd`); the base itself is never a mount point, so
+  partitions on the same disk cannot shadow each other and the result does not
+  depend on mount order. udev does not mount; it only asks systemd for the
+  unit, because systemd 262 sandboxes udev away from mount(2).
 - **Sysctl**: `99-power-savings.conf` disables the NMI watchdog.
 - **Boot / login theming**: `boot/grub/themes/fox` + `GRUB_THEME`/`GRUB_GFXMODE`
   in `grub-settings.conf`, the `42_persona_velvet_room` firmware entry, and the

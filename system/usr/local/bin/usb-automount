@@ -2,6 +2,16 @@
 # Dipanggil oleh systemd unit usb-automount@.service.
 #   usb-automount add    /dev/sda1
 #   usb-automount remove /dev/sda1
+#
+# Skema mount (universal): satu subfolder per volume, nama dari label + UUID.
+#   /mnt/usb/<label>-<uuid8>
+#   /mnt/eksternal/<label>-<uuid8>
+#   /mnt/sd/<label>-<uuid8>
+#
+# BASE tidak pernah dipakai sebagai mount point, jadi:
+#   - dua partisi tidak mungkin saling menimpa
+#   - hasilnya tidak bergantung urutan mount
+#   - disk apa pun yang punya filesystem langsung tertangani, tanpa config
 set -u
 
 ACTION="${1:-}"
@@ -35,8 +45,20 @@ list_has() {
   return 1
 }
 
+# Label -> nama folder yang aman: buang spasi, '/', dan karakter aneh.
+sanitize() {
+  local s="${1:-}"
+  s="$(printf '%s' "$s" | sed -e 's/[^A-Za-z0-9._-]/_/g' -e 's/__*/_/g' -e 's/^_//' -e 's/_$//')"
+  printf '%s' "${s:0:32}"
+}
+
 mkdir -p "$STATE" "$USB_BASE" "$EXTERNAL_BASE" "$SD_BASE"
 touch "$LOG" 2>/dev/null || true
+
+# udev memicu 'add' untuk tiap partisi hampir bersamaan. Serialkan supaya
+# dua invokasi tidak berebut membuat mount point.
+exec 9>"$STATE/.lock"
+flock -w 20 9
 
 DEVNAME="$(basename "$DEV")"
 
@@ -108,8 +130,29 @@ if [[ "$ACTION" == "add" ]]; then
     BASE="$USB_BASE"
   fi
 
-  MP="$BASE"
-  mkdir -p "$MP"
+  # ------------------------------------------------------- MOUNT POINT ---
+  # BASE harus tetap direktori biasa. Kalau masih ada mount lama di BASE
+  # (sisa skema sebelumnya), apa pun yang kita buat di bawahnya akan
+  # mendarat di disk yang salah. Lebih baik berhenti.
+  if mountpoint -q "$BASE"; then
+    log "SKIP: $BASE masih dipakai mount lain; unmount dulu"
+    exit 0
+  fi
+
+  NAME="$(sanitize "$LABEL")"
+  [[ -z "$NAME" ]] && NAME="$DEVNAME"
+  if [[ -n "$UUID" ]]; then
+    SHORT="${UUID//-/}"
+    SHORT="${SHORT:0:8}"
+  else
+    SHORT="$DEVNAME"
+  fi
+
+  MP="$BASE/$NAME-$SHORT"
+  if ! mkdir -p "$MP"; then
+    log "FAILED mkdir $MP"
+    exit 1
+  fi
 
   if mountpoint -q "$MP"; then
     CUR="$(findmnt -n -o SOURCE --target "$MP" 2>/dev/null || true)"
@@ -118,14 +161,8 @@ if [[ "$ACTION" == "add" ]]; then
       log "sudah ter-mount di $MP"
       exit 0
     fi
-    # Mount point utama dipakai device lain -> pakai subfolder.
-    MP="$BASE/$DEVNAME"
-    mkdir -p "$MP"
-    if mountpoint -q "$MP"; then
-      printf '%s\n' "$MP" > "$STATE/$DEVNAME"
-      log "sudah ter-mount di $MP"
-      exit 0
-    fi
+    log "SKIP: $MP sudah dipakai $CUR"
+    exit 0
   fi
 
   MOUNTFS="$FS"
