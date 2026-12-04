@@ -47,7 +47,7 @@ radius             = 12
 background_opacity = 0.0
 compositor_blur    = true
 capsule            = true
-capsule_fill       = "surface_variant"
+capsule_fill       = "surface_container"
 capsule_opacity    = 0.95
 margin_ends        = 12
 margin_edge        = 8
@@ -58,7 +58,7 @@ shadow             = true
 reserve_space      = true
 start  = ["launcher", "workspaces", "sysmon"]
 center = ["clock"]
-end    = ["tray", "volume", "brightness", "battery", "notifications", "control-center"]
+end    = ["tray", "volume", "brightness", "power_profile", "battery", "notifications", "control-center"]
 
 [wallpaper]
 enabled             = true
@@ -85,7 +85,7 @@ transition_duration  = 1500
 enable_daemon      = true
 background_opacity = 0.97
 border             = true
-border_color       = "outline"
+border_color       = "outline_variant"
 scale              = 1.0
 
 [osd]
@@ -97,3 +97,16 @@ enabled = true
 
 [audio]
 enable_overdrive = true
+
+# ============================ IDLE HEMAT DAYA ============================
+# Layar mati setelah 3 menit tanpa input, lock setelah 10 menit.
+# Suspend tidak diaktifkan; tutup lid sudah ditangani logind.
+[idle.behavior.screen-off]
+timeout = 180
+action = "screen_off"
+enabled = true
+
+[idle.behavior.lock]
+timeout = 600
+action = "lock"
+enabled = true

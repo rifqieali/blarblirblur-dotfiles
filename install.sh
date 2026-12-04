@@ -11,6 +11,7 @@
 # The repo layout maps 1:1 onto $HOME:
 #   config/      -> ~/.config/
 #   home/        -> ~/            (dotfiles)
+#   share/       -> ~/.local/share/
 #   state/       -> ~/.local/state/
 #   themes/      -> ~/.themes/
 
@@ -108,8 +109,31 @@ fi
 
 copy_tree "$REPO_DIR/config" "$HOME/.config"
 copy_tree "$REPO_DIR/home"   "$HOME"
+copy_tree "$REPO_DIR/share"  "$HOME/.local/share"
 copy_tree "$REPO_DIR/state"  "$HOME/.local/state"
 copy_tree "$REPO_DIR/themes" "$HOME/.themes"
+
+SETTINGS_TOML="$HOME/.local/state/noctalia/settings.toml"
+if [[ -f "$SETTINGS_TOML" ]] && grep -q 'location = "~/.local/share/noctalia-local-plugins"' "$SETTINGS_TOML"; then
+  if (( DRY_RUN )); then
+    log "  [dry-run] expand ~/.local/share/noctalia-local-plugins path in $SETTINGS_TOML"
+  else
+    sed -i "s|location = \"~/.local/share/noctalia-local-plugins\"|location = \"$HOME/.local/share/noctalia-local-plugins\"|" "$SETTINGS_TOML"
+  fi
+fi
+
+if (( INSTALL_PACKAGES )); then
+  if [[ ! -x "$HOME/.local/bin/undershell" ]]; then
+    log "==> Building patched undershell (desktop visualizer + Beautiful Lyrics)"
+    if (( DRY_RUN )); then
+      "$REPO_DIR/scripts/install-undershell.sh" --dry-run
+    else
+      "$REPO_DIR/scripts/install-undershell.sh"
+    fi
+  else
+    log "==> ~/.local/bin/undershell already installed (run ./scripts/install-undershell.sh to rebuild)"
+  fi
+fi
 
 if (( INSTALL_SYSTEM )); then
   log "==> System layer"
@@ -133,4 +157,8 @@ cat <<'EOF'
        ssh-keygen -t ed25519 -C "you@host"  (then add the pubkey)
        opencode auth login / context7 API key -> export CONTEXT7_API_KEY=...
   6. Default shell:           chsh -s /usr/bin/zsh
+  7. Desktop music & plugins:
+       ./scripts/install-undershell.sh        (if skipped above)
+       systemctl --user enable --now undershell.service
+       noctalia msg plugins update official && noctalia msg plugins update community
 EOF

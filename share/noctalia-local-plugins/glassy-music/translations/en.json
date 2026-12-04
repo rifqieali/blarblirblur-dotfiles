@@ -1,0 +1,220 @@
+{
+  "settings": {
+    "depth_model": {
+      "label": "3D Wallpaper Depth",
+      "description": "Pass behind the foreground subject of your wallpaper"
+    },
+    "depth_threshold": {
+      "label": "Depth Threshold",
+      "description": "Depth cut plane (0-100)"
+    },
+    "depth_feather": {
+      "label": "Depth Feather",
+      "description": "Soft edge transition on depth mask (0-50)"
+    },
+    "noise_reduction": {
+      "label": "Audio Smoothing",
+      "description": "Global audio analyzer smoothing (0.0-1.0)"
+    },
+    "music_app": {
+      "label": "Preferred Music App",
+      "description": "Desktop entry or command opened when clicking the player"
+    }
+  },
+  "common": {
+    "opacity": {
+      "label": "Opacity"
+    },
+    "depth": {
+      "label": "Behind Wallpaper Subject",
+      "description": "Use 3D depth mask so the widget sits behind foreground elements"
+    }
+  },
+  "roles": {
+    "primary": "Primary",
+    "secondary": "Secondary",
+    "tertiary": "Tertiary",
+    "error": "Accent / Error",
+    "on_surface": "Foreground",
+    "auto": "Wallpaper Accent"
+  },
+  "visualizer": {
+    "style": {
+      "label": "Style",
+      "description": "Visual shader / geometry style",
+      "options": {
+        "wave": "Wave",
+        "bars": "Bars",
+        "ribbon": "Ribbon",
+        "curtain": "Curtain",
+        "line": "Line",
+        "split": "Split",
+        "dots": "Dots",
+        "segments": "Segments",
+        "radial": "Radial",
+        "orb": "Orb",
+        "spiral": "Spiral",
+        "halo": "Halo",
+        "vortex": "Vortex",
+        "aura": "Aura",
+        "neon": "Neon",
+        "ripples": "Ripples"
+      }
+    },
+    "color_source": {
+      "label": "Colour Source",
+      "description": "Follow your live Noctalia theme, album cover, or custom colours",
+      "options": {
+        "theme_gradient": "Theme Gradient",
+        "theme_single": "Theme Single Colour",
+        "cover": "Album Cover",
+        "custom": "Custom"
+      }
+    },
+    "color_role": {
+      "label": "Primary Theme Colour"
+    },
+    "color2_role": {
+      "label": "Secondary Theme Colour"
+    },
+    "custom_color": {
+      "label": "Custom Colour 1"
+    },
+    "custom_color2": {
+      "label": "Custom Colour 2"
+    },
+    "bars": {
+      "label": "Frequency Bars"
+    },
+    "glow": {
+      "label": "Glow Strength"
+    },
+    "reflection": {
+      "label": "Reflection"
+    },
+    "fps": {
+      "label": "Frame Rate",
+      "options": {
+        "30": "30 fps",
+        "60": "60 fps"
+      }
+    },
+    "idle": {
+      "label": "When Silent",
+      "description": "What to show when no audio is playing",
+      "options": {
+        "hide": "Fade Out",
+        "demo": "Demo Wave",
+        "stay": "Keep Flat"
+      }
+    }
+  },
+  "lyrics": {
+    "layout": {
+      "label": "Layout",
+      "description": "Beautiful Lyrics 5-line scrolling viewport, karaoke sweep, or single line",
+      "options": {
+        "lines": "Beautiful Lines (5-line)",
+        "karaoke": "Single Karaoke",
+        "line": "Single Line"
+      }
+    },
+    "color_source": {
+      "label": "Colour Source",
+      "options": {
+        "theme": "Noctalia Theme",
+        "cover": "Album Cover",
+        "custom": "Custom"
+      }
+    },
+    "color_role": {
+      "label": "Text Colour"
+    },
+    "accent_role": {
+      "label": "Highlight / Glow Colour"
+    },
+    "custom_color": {
+      "label": "Custom Text Colour"
+    },
+    "custom_accent": {
+      "label": "Custom Highlight Colour"
+    },
+    "font": {
+      "label": "Font Family"
+    },
+    "align": {
+      "label": "Alignment",
+      "options": {
+        "left": "Left",
+        "center": "Center",
+        "right": "Right"
+      }
+    },
+    "glow": {
+      "label": "Active Glow"
+    },
+    "fallback": {
+      "label": "Without Lyrics",
+      "description": "What to show when the track has no lyrics",
+      "options": {
+        "hide": "Hide",
+        "title": "Song Title",
+        "note": "Music Note"
+      }
+    },
+    "offset": {
+      "label": "Timing Offset (s)",
+      "description": "Shift lyrics earlier (-) or later (+)"
+    }
+  },
+  "player": {
+    "layout": {
+      "label": "Layout",
+      "options": {
+        "strip": "Glassy Strip",
+        "sheet": "Sheet",
+        "card": "Card",
+        "minimal": "Minimal",
+        "vinyl": "Vinyl",
+        "compact": "Compact",
+        "pill": "Pill"
+      }
+    },
+    "plate": {
+      "label": "Surface Plate",
+      "options": {
+        "glass": "Glass",
+        "solid": "Solid",
+        "transparent": "Transparent"
+      }
+    },
+    "accent_source": {
+      "label": "Accent Colour",
+      "options": {
+        "theme": "Noctalia Theme",
+        "cover": "Album Cover"
+      }
+    },
+    "rail_style": {
+      "label": "Progress Rail",
+      "options": {
+        "wave": "Wave",
+        "line": "Line",
+        "dots": "Dots"
+      }
+    },
+    "show_lyrics": {
+      "label": "Show Inline Lyrics"
+    },
+    "show_viz": {
+      "label": "Show Inline Visualizer"
+    }
+  },
+  "shortcut": {
+    "label": "Glassy Music"
+  },
+  "widget": {
+    "missing_undershell": "undershell not found",
+    "missing_undershell_hint": "Install ~/.local/bin/undershell to render Glassy Music."
+  }
+}

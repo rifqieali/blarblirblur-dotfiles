@@ -20,3 +20,4 @@ claude-code
 figcraft-bin
 qdiskinfo
 r-quick-share-bin
+pear-desktop-bin

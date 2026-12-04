@@ -35,3 +35,18 @@ zenity
 xdg-utils
 ttf-jetbrains-mono-nerd
 noto-fonts-emoji
+
+# Desktop music widgets (undershell build + runtime + MPRIS)
+playerctl
+meson
+ninja
+wayland-protocols
+tomlplusplus
+nlohmann-json
+onnxruntime-cpu
+lz4
+ffmpeg
+curl
+pango
+cairo
+gdk-pixbuf2

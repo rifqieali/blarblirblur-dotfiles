@@ -1,4 +1,4 @@
-# Repo layout: config/ home/ state/ themes/. Ignore by content, not path.
+# Repo layout: config/ home/ share/ state/ themes/. Ignore by content, not path.
 node_modules/
 wallpapers/
 scripts/wallpapers.personal.txt

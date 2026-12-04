@@ -1,0 +1,426 @@
+id = "local/glassy-music"
+name = "Glassy Music"
+version = "1.0.0"
+plugin_api = 51
+author = "local"
+license = "GPL-3.0-or-later"
+dependencies = ["undershell"]
+tags = ["audio", "desktop", "music"]
+icon = "music"
+description = "Flexible desktop Audio Visualizer, Beautiful Lyrics, and Now Playing widgets powered by undershell GLES 3, synced live with your Noctalia theme."
+
+# ── Global settings ──────────────────────────────────────────────────────────
+
+[[setting]]
+key = "depth_model"
+type = "bool"
+label_key = "settings.depth_model.label"
+description_key = "settings.depth_model.description"
+default = true
+
+[[setting]]
+key = "depth_threshold"
+type = "int"
+label_key = "settings.depth_threshold.label"
+description_key = "settings.depth_threshold.description"
+default = 30
+min = 0
+max = 100
+
+[[setting]]
+key = "depth_feather"
+type = "int"
+label_key = "settings.depth_feather.label"
+description_key = "settings.depth_feather.description"
+default = 8
+min = 0
+max = 50
+
+[[setting]]
+key = "noise_reduction"
+type = "double"
+label_key = "settings.noise_reduction.label"
+description_key = "settings.noise_reduction.description"
+default = 0.45
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[setting]]
+key = "music_app"
+type = "string"
+label_key = "settings.music_app.label"
+description_key = "settings.music_app.description"
+default = "youtube-music"
+
+# ── Desktop widgets (declared BEFORE [[service]] and [[shortcut]]) ───────────
+
+[[desktop_widget]]
+id = "visualizer"
+entry = "visualizer.luau"
+
+  [[desktop_widget.setting]]
+  key = "style"
+  type = "select"
+  label_key = "visualizer.style.label"
+  description_key = "visualizer.style.description"
+  default = "wave"
+  options = [
+    { value = "wave", label_key = "visualizer.style.options.wave" },
+    { value = "bars", label_key = "visualizer.style.options.bars" },
+    { value = "ribbon", label_key = "visualizer.style.options.ribbon" },
+    { value = "curtain", label_key = "visualizer.style.options.curtain" },
+    { value = "line", label_key = "visualizer.style.options.line" },
+    { value = "split", label_key = "visualizer.style.options.split" },
+    { value = "dots", label_key = "visualizer.style.options.dots" },
+    { value = "segments", label_key = "visualizer.style.options.segments" },
+    { value = "radial", label_key = "visualizer.style.options.radial" },
+    { value = "orb", label_key = "visualizer.style.options.orb" },
+    { value = "spiral", label_key = "visualizer.style.options.spiral" },
+    { value = "halo", label_key = "visualizer.style.options.halo" },
+    { value = "vortex", label_key = "visualizer.style.options.vortex" },
+    { value = "aura", label_key = "visualizer.style.options.aura" },
+    { value = "neon", label_key = "visualizer.style.options.neon" },
+    { value = "ripples", label_key = "visualizer.style.options.ripples" },
+  ]
+
+  [[desktop_widget.setting]]
+  key = "color_source"
+  type = "select"
+  label_key = "visualizer.color_source.label"
+  description_key = "visualizer.color_source.description"
+  default = "theme_gradient"
+  options = [
+    { value = "theme_gradient", label_key = "visualizer.color_source.options.theme_gradient" },
+    { value = "theme_single", label_key = "visualizer.color_source.options.theme_single" },
+    { value = "cover", label_key = "visualizer.color_source.options.cover" },
+    { value = "custom", label_key = "visualizer.color_source.options.custom" },
+  ]
+
+  [[desktop_widget.setting]]
+  key = "color_role"
+  type = "select"
+  label_key = "visualizer.color_role.label"
+  default = "primary"
+  options = [
+    { value = "primary", label_key = "roles.primary" },
+    { value = "secondary", label_key = "roles.secondary" },
+    { value = "tertiary", label_key = "roles.tertiary" },
+    { value = "error", label_key = "roles.error" },
+    { value = "on_surface", label_key = "roles.on_surface" },
+    { value = "auto", label_key = "roles.auto" },
+  ]
+  visible_when = { key = "color_source", values = ["theme_gradient", "theme_single", "cover"] }
+
+  [[desktop_widget.setting]]
+  key = "color2_role"
+  type = "select"
+  label_key = "visualizer.color2_role.label"
+  default = "tertiary"
+  options = [
+    { value = "tertiary", label_key = "roles.tertiary" },
+    { value = "secondary", label_key = "roles.secondary" },
+    { value = "primary", label_key = "roles.primary" },
+    { value = "error", label_key = "roles.error" },
+    { value = "on_surface", label_key = "roles.on_surface" },
+    { value = "auto", label_key = "roles.auto" },
+  ]
+  visible_when = { key = "color_source", values = ["theme_gradient", "cover"] }
+
+  [[desktop_widget.setting]]
+  key = "custom_color"
+  type = "color"
+  label_key = "visualizer.custom_color.label"
+  default = "#c4a7e7"
+  visible_when = { key = "color_source", values = ["custom"] }
+
+  [[desktop_widget.setting]]
+  key = "custom_color2"
+  type = "color"
+  label_key = "visualizer.custom_color2.label"
+  default = "#9ccfd8"
+  visible_when = { key = "color_source", values = ["custom"] }
+
+  [[desktop_widget.setting]]
+  key = "bars"
+  type = "int"
+  label_key = "visualizer.bars.label"
+  default = 72
+  min = 16
+  max = 128
+
+  [[desktop_widget.setting]]
+  key = "glow"
+  type = "double"
+  label_key = "visualizer.glow.label"
+  default = 0.75
+  min = 0.0
+  max = 1.0
+  step = 0.05
+
+  [[desktop_widget.setting]]
+  key = "reflection"
+  type = "double"
+  label_key = "visualizer.reflection.label"
+  default = 0.16
+  min = 0.0
+  max = 0.5
+  step = 0.02
+
+  [[desktop_widget.setting]]
+  key = "opacity"
+  type = "double"
+  label_key = "common.opacity.label"
+  default = 0.92
+  min = 0.1
+  max = 1.0
+  step = 0.05
+
+  [[desktop_widget.setting]]
+  key = "depth"
+  type = "bool"
+  label_key = "common.depth.label"
+  description_key = "common.depth.description"
+  default = true
+
+  [[desktop_widget.setting]]
+  key = "fps"
+  type = "select"
+  label_key = "visualizer.fps.label"
+  default = "60"
+  options = [
+    { value = "30", label_key = "visualizer.fps.options.30" },
+    { value = "60", label_key = "visualizer.fps.options.60" },
+  ]
+
+  [[desktop_widget.setting]]
+  key = "idle"
+  type = "select"
+  label_key = "visualizer.idle.label"
+  description_key = "visualizer.idle.description"
+  default = "hide"
+  options = [
+    { value = "hide", label_key = "visualizer.idle.options.hide" },
+    { value = "demo", label_key = "visualizer.idle.options.demo" },
+    { value = "stay", label_key = "visualizer.idle.options.stay" },
+  ]
+
+[[desktop_widget]]
+id = "lyrics"
+entry = "lyrics.luau"
+
+  [[desktop_widget.setting]]
+  key = "layout"
+  type = "select"
+  label_key = "lyrics.layout.label"
+  description_key = "lyrics.layout.description"
+  default = "lines"
+  options = [
+    { value = "lines", label_key = "lyrics.layout.options.lines" },
+    { value = "karaoke", label_key = "lyrics.layout.options.karaoke" },
+    { value = "line", label_key = "lyrics.layout.options.line" },
+  ]
+
+  [[desktop_widget.setting]]
+  key = "color_source"
+  type = "select"
+  label_key = "lyrics.color_source.label"
+  default = "theme"
+  options = [
+    { value = "theme", label_key = "lyrics.color_source.options.theme" },
+    { value = "cover", label_key = "lyrics.color_source.options.cover" },
+    { value = "custom", label_key = "lyrics.color_source.options.custom" },
+  ]
+
+  [[desktop_widget.setting]]
+  key = "color_role"
+  type = "select"
+  label_key = "lyrics.color_role.label"
+  default = "on_surface"
+  options = [
+    { value = "on_surface", label_key = "roles.on_surface" },
+    { value = "primary", label_key = "roles.primary" },
+    { value = "secondary", label_key = "roles.secondary" },
+    { value = "tertiary", label_key = "roles.tertiary" },
+  ]
+  visible_when = { key = "color_source", values = ["theme", "cover"] }
+
+  [[desktop_widget.setting]]
+  key = "accent_role"
+  type = "select"
+  label_key = "lyrics.accent_role.label"
+  default = "primary"
+  options = [
+    { value = "primary", label_key = "roles.primary" },
+    { value = "secondary", label_key = "roles.secondary" },
+    { value = "tertiary", label_key = "roles.tertiary" },
+    { value = "error", label_key = "roles.error" },
+  ]
+  visible_when = { key = "color_source", values = ["theme", "cover"] }
+
+  [[desktop_widget.setting]]
+  key = "custom_color"
+  type = "color"
+  label_key = "lyrics.custom_color.label"
+  default = "#e0def4"
+  visible_when = { key = "color_source", values = ["custom"] }
+
+  [[desktop_widget.setting]]
+  key = "custom_accent"
+  type = "color"
+  label_key = "lyrics.custom_accent.label"
+  default = "#c4a7e7"
+  visible_when = { key = "color_source", values = ["custom"] }
+
+  [[desktop_widget.setting]]
+  key = "font"
+  type = "string"
+  label_key = "lyrics.font.label"
+  default = "Inter Display"
+
+  [[desktop_widget.setting]]
+  key = "align"
+  type = "select"
+  label_key = "lyrics.align.label"
+  default = "left"
+  options = [
+    { value = "left", label_key = "lyrics.align.options.left" },
+    { value = "center", label_key = "lyrics.align.options.center" },
+    { value = "right", label_key = "lyrics.align.options.right" },
+  ]
+
+  [[desktop_widget.setting]]
+  key = "glow"
+  type = "double"
+  label_key = "lyrics.glow.label"
+  default = 0.45
+  min = 0.0
+  max = 1.0
+  step = 0.05
+
+  [[desktop_widget.setting]]
+  key = "opacity"
+  type = "double"
+  label_key = "common.opacity.label"
+  default = 0.98
+  min = 0.1
+  max = 1.0
+  step = 0.05
+
+  [[desktop_widget.setting]]
+  key = "fallback"
+  type = "select"
+  label_key = "lyrics.fallback.label"
+  description_key = "lyrics.fallback.description"
+  default = "hide"
+  options = [
+    { value = "hide", label_key = "lyrics.fallback.options.hide" },
+    { value = "title", label_key = "lyrics.fallback.options.title" },
+    { value = "note", label_key = "lyrics.fallback.options.note" },
+  ]
+
+  [[desktop_widget.setting]]
+  key = "offset"
+  type = "double"
+  label_key = "lyrics.offset.label"
+  description_key = "lyrics.offset.description"
+  default = 0.0
+  min = -5.0
+  max = 5.0
+  step = 0.1
+
+  [[desktop_widget.setting]]
+  key = "depth"
+  type = "bool"
+  label_key = "common.depth.label"
+  description_key = "common.depth.description"
+  default = false
+
+[[desktop_widget]]
+id = "player"
+entry = "player.luau"
+
+  [[desktop_widget.setting]]
+  key = "layout"
+  type = "select"
+  label_key = "player.layout.label"
+  default = "strip"
+  options = [
+    { value = "strip", label_key = "player.layout.options.strip" },
+    { value = "sheet", label_key = "player.layout.options.sheet" },
+    { value = "card", label_key = "player.layout.options.card" },
+    { value = "minimal", label_key = "player.layout.options.minimal" },
+    { value = "vinyl", label_key = "player.layout.options.vinyl" },
+    { value = "compact", label_key = "player.layout.options.compact" },
+    { value = "pill", label_key = "player.layout.options.pill" },
+  ]
+
+  [[desktop_widget.setting]]
+  key = "plate"
+  type = "select"
+  label_key = "player.plate.label"
+  default = "glass"
+  options = [
+    { value = "glass", label_key = "player.plate.options.glass" },
+    { value = "solid", label_key = "player.plate.options.solid" },
+    { value = "transparent", label_key = "player.plate.options.transparent" },
+  ]
+
+  [[desktop_widget.setting]]
+  key = "accent_source"
+  type = "select"
+  label_key = "player.accent_source.label"
+  default = "theme"
+  options = [
+    { value = "theme", label_key = "player.accent_source.options.theme" },
+    { value = "cover", label_key = "player.accent_source.options.cover" },
+  ]
+
+  [[desktop_widget.setting]]
+  key = "rail_style"
+  type = "select"
+  label_key = "player.rail_style.label"
+  default = "wave"
+  options = [
+    { value = "wave", label_key = "player.rail_style.options.wave" },
+    { value = "line", label_key = "player.rail_style.options.line" },
+    { value = "dots", label_key = "player.rail_style.options.dots" },
+  ]
+
+  [[desktop_widget.setting]]
+  key = "show_lyrics"
+  type = "bool"
+  label_key = "player.show_lyrics.label"
+  default = false
+
+  [[desktop_widget.setting]]
+  key = "show_viz"
+  type = "bool"
+  label_key = "player.show_viz.label"
+  default = false
+
+  [[desktop_widget.setting]]
+  key = "opacity"
+  type = "double"
+  label_key = "common.opacity.label"
+  default = 0.95
+  min = 0.1
+  max = 1.0
+  step = 0.05
+
+  [[desktop_widget.setting]]
+  key = "depth"
+  type = "bool"
+  label_key = "common.depth.label"
+  description_key = "common.depth.description"
+  default = false
+
+# ── Service and Control Center shortcut ──────────────────────────────────────
+
+[[service]]
+id = "service"
+entry = "service.luau"
+
+[[shortcut]]
+id = "toggle"
+entry = "shortcut.luau"

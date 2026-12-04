@@ -1,0 +1,98 @@
+# Managed by Noctalia local/glassy-music plugin. Edit widgets in Settings -> Desktop.
+
+[general]
+grid = 16
+noise_reduction = 0.45
+monstercat = false
+idle = "hide"
+language = "system"
+profiles = false
+performance = "auto"
+on_battery = "lower"
+depth_model = true
+depth_threshold = 30
+depth_feather = 8
+
+[[widget]]
+id = "visualizer_glassy-visualizer_eDP-1"
+type = "visualizer"
+output = "eDP-1"
+x = 16
+y = 796
+width = 1080
+height = 280
+space = [1920, 1080]
+style = "wave"
+colors_from = "theme"
+color_mode = "gradient"
+color = "primary"
+color2 = "tertiary"
+bars = 72
+thickness = 0.62
+glow = 0.75
+reflection = 0.16
+gain = 1.1
+smoothing = 0.55
+grow = "up"
+shape = "rounded"
+fps = 60
+idle = "hide"
+opacity = 0.92
+depth = true
+
+[[widget]]
+id = "lyrics_glassy-lyrics_eDP-1"
+type = "lyrics"
+output = "eDP-1"
+x = 1126
+y = 302
+width = 660
+height = 510
+space = [1920, 1080]
+layout = "lines"
+fallback = "hide"
+style = "plain"
+font = "Inter Display"
+weight = 700
+align = "left"
+fill = "gradient"
+colors_from = "theme"
+color = "on_surface"
+color2 = "primary"
+glow_color = "primary"
+angle = 0
+shadow = 0.35
+glow = 0.45
+react = "glow"
+offset = 0.00
+opacity = 0.98
+depth = false
+
+[[widget]]
+id = "player_glassy-player_eDP-1"
+type = "now_playing"
+output = "eDP-1"
+x = 1232
+y = 912
+width = 640
+height = 96
+space = [1920, 1080]
+layout = "strip"
+plate = "glass"
+cover_shape = "rounded"
+show_lyrics = false
+show_viz = false
+show_cover = true
+show_artist = true
+show_time = true
+show_rail = true
+rail_style = "wave"
+show_transport = true
+show_open = true
+show_pulse = true
+accent_source = "theme"
+ink = "on_surface"
+music_app = "youtube-music"
+opacity = 0.95
+fps = 30
+depth = false

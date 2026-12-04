@@ -118,6 +118,17 @@ layer-rule {
     }
 }
 
+// Frosted-glass blur untuk kartu media undershell (player strip).
+// Visualizer & lyrics dibiarkan transparan murni tanpa kotak blur.
+layer-rule {
+    match namespace="^undershell-player"
+    geometry-corner-radius 18
+    background-effect {
+        blur true
+        xray false
+    }
+}
+
 // ============================ WINDOW RULES ============================
 // Glassy: blur + rounded corners untuk semua window.
 window-rule {
@@ -180,6 +191,11 @@ window-rule {
     open-fullscreen false
     open-maximized false
     open-maximized-to-edges false
+    default-column-width { proportion 0.75; }
+}
+
+window-rule {
+    match app-id=r#"^(net\.venipa\.ytmdesktop|com\.github\.th-ch\.youtube-music)$"#
     default-column-width { proportion 0.75; }
 }
 

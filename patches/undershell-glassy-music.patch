@@ -1,0 +1,1172 @@
+diff --git a/src/app.cpp b/src/app.cpp
+index 8b7646e..0ea212a 100644
+--- a/src/app.cpp
++++ b/src/app.cpp
+@@ -890,9 +890,10 @@ void App::createSurface(Widget& w) {
+   }
+   // Bottom layer, like Noctalia's own desktop widgets: above the wallpaper,
+   // below every window. The screensaver: over everything.
++  const std::string layerNs = w.saver ? std::string("undershell-screensaver") : ("undershell-" + w.cfg.id);
+   w.layer = zwlr_layer_shell_v1_get_layer_surface(m_layerShell, w.surface, w.output->wl,
+                                                   w.saver || w.impl->overlay() ? ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY : ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM,
+-                                                  w.saver ? "undershell-screensaver" : "undershell");
++                                                  layerNs.c_str());
+   auto* ctx = new WidgetCtx{this, &w};
+   zwlr_layer_surface_v1_add_listener(w.layer, &kLayer, ctx);
+   w.surfaceFullscreen = w.impl->fullscreen();
+@@ -2395,6 +2396,7 @@ void App::handleInotify() {
+       if (ev->wd == m_wdConfig && name == fs::path(m_configPath).filename().string()) m_reloadConfigAt = now + 0.15;
+       if (ev->wd == m_wdNoctState && name == "settings.toml") m_refreshNoctAt = now + 0.5;
+       if (ev->wd == m_wdNoctConfig && name.ends_with(".toml")) m_refreshNoctAt = now + 0.5;
++      if (ev->wd == m_wdNoctPalette && name == "noctalia-palette.json") m_refreshNoctAt = now + 0.05;
+       if (ev->wd == m_wdPlasma && Plasma::watches(name)) m_refreshNoctAt = now + 0.5;
+       if (std::ranges::find(m_wdSource, ev->wd) != m_wdSource.end()) m_refreshNoctAt = now + 0.3;
+       p += sizeof(inotify_event) + ev->len;
+@@ -2578,6 +2580,12 @@ int App::run() {
+   m_wdConfig = inotify_add_watch(m_inotify, fs::path(m_configPath).parent_path().c_str(), mask);
+   m_wdNoctState = inotify_add_watch(m_inotify, fs::path(Noctalia::settingsPath()).parent_path().c_str(), mask);
+   m_wdNoctConfig = inotify_add_watch(m_inotify, Noctalia::configDir().c_str(), mask);
++  {
++    std::error_code ec;
++    const fs::path palDir = fs::path(livePalettePath()).parent_path();
++    fs::create_directories(palDir, ec);
++    m_wdNoctPalette = inotify_add_watch(m_inotify, palDir.c_str(), mask);
++  }
+   syncSourceWatches();
+   syncFileWatches();
+   // KDE Plasma's desktop, colour and activity files (written by rename)
+diff --git a/src/app.hpp b/src/app.hpp
+index ec645eb..b95586e 100644
+--- a/src/app.hpp
++++ b/src/app.hpp
+@@ -503,7 +503,7 @@ private:
+   OverlayPass m_overlay;
+   IpcServer m_ipc;
+   int m_inotify = -1, m_widgetInotify = -1;
+-  int m_wdConfig = -1, m_wdNoctState = -1, m_wdNoctConfig = -1, m_wdPlasma = -1;
++  int m_wdConfig = -1, m_wdNoctState = -1, m_wdNoctConfig = -1, m_wdNoctPalette = -1, m_wdPlasma = -1;
+   struct WidgetFileWatch {
+     std::set<std::filesystem::path> directories;
+     std::map<std::string, std::set<std::filesystem::path>> children;
+diff --git a/src/lyricswidget.cpp b/src/lyricswidget.cpp
+index cb0d0ab..de15818 100644
+--- a/src/lyricswidget.cpp
++++ b/src/lyricswidget.cpp
+@@ -6,6 +6,9 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <cstdio>
++#include <sstream>
++#include <linux/input-event-codes.h>
+ 
+ namespace undershell {
+ 
+@@ -16,13 +19,13 @@ T get(const toml::table& t, std::string_view key, T def) {
+   return def;
+ }
+ 
+-constexpr double kChange = 0.42;      // seconds a change of line takes
++constexpr double kChange = 0.50;      // seconds a change of line takes
+ constexpr double kSampleStep = 2.6;   // the sample lines' pace
+ constexpr double kLastLine = 4.0;     // how long the last line counts as sung (karaoke)
+ 
+ double ease(double t) {
+   t = std::clamp(t, 0.0, 1.0);
+-  return 1 - std::pow(1 - t, 3);
++  return 1 - std::pow(1 - t, 3.5);
+ }
+ 
+ bool movesLetters(const TextConfig& c) {
+@@ -59,6 +62,7 @@ std::string LyricsWidget::lineText(int i) const {
+ void LyricsWidget::tick(const TickContext& ctx) {
+   const double dt = ctx.dt;
+   m_now = ctx.now;
++  m_media = ctx.media;
+   // what there is to show
+   Mode mode = Mode::None;
+   if (!ctx.media) {
+@@ -68,14 +72,42 @@ void LyricsWidget::tick(const TickContext& ctx) {
+     m_playing = st.present && st.playing;
+     if (st.present && st.lyrics == MediaState::Lyrics::Synced && !st.lines.empty()) {
+       mode = Mode::Synced;
++      m_estimated = false;
+       if (st.trackKey != m_track || m_lyricsState != st.lyrics || m_lines.size() != st.lines.size()) {
+         m_lines = st.lines;
+         m_track = st.trackKey;
+         m_fx.clear();
+-        m_idx = m_prev = -1;
++        m_idx = m_prev = m_hoverIdx = -1;
+       }
+       m_pos = st.positionSec(ctx.now) - m_cfg.offset;
++    } else if (st.present && st.lyrics == MediaState::Lyrics::Plain && !st.plain.empty() && st.lengthUs > 10'000'000) {
++      if (st.trackKey != m_track || m_lyricsState != st.lyrics || !m_estimated) {
++        std::vector<std::string> rawLines;
++        std::istringstream iss(st.plain);
++        for (std::string l; std::getline(iss, l);) {
++          const auto b = l.find_first_not_of(" \t\r"), e = l.find_last_not_of(" \t\r");
++          if (b != std::string::npos) rawLines.push_back(l.substr(b, e - b + 1));
++        }
++        m_lines.clear();
++        if (!rawLines.empty()) {
++          const double lenMs = static_cast<double>(st.lengthUs) / 1000.0;
++          const double startMs = lenMs * 0.05;
++          const double spanMs = std::max(1000.0, lenMs * 0.87);
++          const double step = rawLines.size() > 1 ? spanMs / static_cast<double>(rawLines.size() - 1) : 0.0;
++          for (size_t i = 0; i < rawLines.size(); ++i)
++            m_lines.push_back({static_cast<int>(startMs + step * static_cast<double>(i)), rawLines[i], {}});
++        }
++        m_track = st.trackKey;
++        m_fx.clear();
++        m_idx = m_prev = m_hoverIdx = -1;
++      }
++      if (!m_lines.empty()) {
++        mode = Mode::Synced;
++        m_estimated = true;
++        m_pos = st.positionSec(ctx.now) - m_cfg.offset;
++      }
+     } else if (st.present) {
++      m_estimated = false;
+       if (m_cfg.fallback == "title") {
+         mode = Mode::Single;
+         const std::string single = st.artist.empty() ? st.title : st.title + " — " + st.artist;
+@@ -87,6 +119,7 @@ void LyricsWidget::tick(const TickContext& ctx) {
+         m_single = "♪";
+       }
+     } else if (!ctx.audio.onsets && !ctx.audio.silent) {
++      m_estimated = false;
+       mode = Mode::Sample;  // the editor's demo: something to style
+     }
+     m_lyricsState = st.lyrics;
+@@ -99,7 +132,7 @@ void LyricsWidget::tick(const TickContext& ctx) {
+       m_lines.clear();
+       for (int k = 0; k < 4; ++k) m_lines.push_back({static_cast<int>(k * kSampleStep * 1000), lines[k], {}});
+       m_fx.clear();
+-      m_idx = m_prev = -1;
++      m_idx = m_prev = m_hoverIdx = -1;
+       m_track.clear();
+     }
+     m_pos = std::fmod(ctx.now, kSampleStep * 4);
+@@ -108,7 +141,8 @@ void LyricsWidget::tick(const TickContext& ctx) {
+   if (mode != m_mode) {
+     m_mode = mode;
+     m_fx.clear();
+-    m_idx = m_prev = -1;
++    m_idx = m_prev = m_hoverIdx = -1;
++    m_hits.clear();
+   }
+   // the line being sung
+   int idx = -1;
+@@ -140,10 +174,12 @@ void LyricsWidget::tick(const TickContext& ctx) {
+   }
+ }
+ 
++bool LyricsWidget::visible() const { return m_mode != Mode::None; }
++
+ bool LyricsWidget::animating(const TickContext& ctx) const {
+   if (m_mode == Mode::None) return false;
+   if (m_now - m_changedAt < kChange + 0.05) return true;
+-  if (m_cfg.layout == "karaoke" && m_playing && m_mode != Mode::Single) return true;
++  if (m_playing && m_mode != Mode::Single && (m_cfg.layout == "karaoke" || m_cfg.layout == "lines")) return true;
+   const auto& a = m_cfg.look.animation;
+   if (a == "wave" || a == "bounce" || a == "shake" || a == "flicker" || m_cfg.look.fill == "rainbow") return true;
+   if (a == "glitch") return std::fmod(m_now * m_cfg.look.speed, kGlitchEvery) < kGlitchBurst + 0.05;
+@@ -161,6 +197,74 @@ int LyricsWidget::fps() const {
+   return 60;
+ }
+ 
++std::vector<Rect> LyricsWidget::inputRects() const {
++  std::vector<Rect> out;
++  if (m_mode != Mode::Synced || !m_media || !m_media->state().canSeek) return out;
++  for (const auto& h : m_hits) out.push_back(h.r);
++  return out;
++}
++
++bool LyricsWidget::onPointer(const PointerEvent& ev) {
++  if (ev.type == PointerEvent::Leave) {
++    if (m_hoverIdx != -1) {
++      m_hoverIdx = -1;
++      return true;
++    }
++    return false;
++  }
++  int hit = -1;
++  for (const auto& h : m_hits)
++    if (h.r.contains(ev.x, ev.y)) {
++      hit = h.idx;
++      break;
++    }
++  if (ev.type == PointerEvent::Motion || ev.type == PointerEvent::Enter) {
++    if (hit != m_hoverIdx) {
++      m_hoverIdx = hit;
++      return true;
++    }
++    return false;
++  }
++  if (ev.type == PointerEvent::Press && ev.button == BTN_LEFT && hit >= 0 && hit < static_cast<int>(m_lines.size()) && m_media) {
++    const MediaState& st = m_media->state();
++    if (st.canSeek) {
++      m_media->seek(m_lines[static_cast<size_t>(hit)].ms / 1000.0);
++      return true;
++    }
++  }
++  return false;
++}
++
++const char* LyricsWidget::cursor() const { return m_hoverIdx >= 0 ? "pointer" : "default"; }
++
++float LyricsWidget::computeWipe() const {
++  if (m_estimated || m_idx < 0 || m_idx >= static_cast<int>(m_lines.size())) return -1.0F;
++  const LyricLine& line = m_lines[static_cast<size_t>(m_idx)];
++  const double from = line.ms / 1000.0;
++  const size_t nx = static_cast<size_t>(m_idx) + 1;
++  const double to = nx < m_lines.size() ? m_lines[nx].ms / 1000.0 : from + kLastLine;
++  if (!line.words.empty()) {
++    auto letters = [&](int bytes) {
++      int n = 0;
++      for (int k = 0; k < bytes && k < static_cast<int>(line.text.size()); ++k) n += (static_cast<unsigned char>(line.text[k]) & 0xC0) != 0x80;
++      return n;
++    };
++    const double total = std::max(1, letters(static_cast<int>(line.text.size())));
++    const double ms = m_pos * 1000.0;
++    double lit = 0;
++    for (size_t k = 0; k < line.words.size(); ++k) {
++      const double t0 = line.words[k].first;
++      const double t1 = k + 1 < line.words.size() ? line.words[k + 1].first : to * 1000.0;
++      if (ms < t0) break;
++      const double a = letters(line.words[k].second);
++      const double z = k + 1 < line.words.size() ? letters(line.words[k + 1].second) : total;
++      lit = a + (z - a) * std::clamp((ms - t0) / std::max(60.0, t1 - t0), 0.0, 1.0);
++    }
++    return static_cast<float>(std::clamp(lit / total, 0.0, 1.0));
++  }
++  return static_cast<float>(std::clamp((m_pos - from) / std::max(0.2, (to - from) * 0.9), 0.0, 1.0));
++}
++
+ double LyricsWidget::nextWakeup(double now) const {
+   double next = 1e18;
+   if ((m_mode == Mode::Synced || m_mode == Mode::Sample) && m_playing) {
+@@ -187,18 +291,36 @@ TextFx& LyricsWidget::fxFor(int i) {
+ 
+ // One line, `dy` from the middle of the box and grown by `scale` about it;
+ // `reveal` (0..1) types it out, `wipe` lights it up as it is sung.
+-void LyricsWidget::drawLine(const DrawContext& ctx, int i, float dy, float scale, float alpha, bool current, float reveal, float wipe) {
+-  const std::string text = lineText(i);
++void LyricsWidget::drawLine(const DrawContext& ctx, int i, float dy, float scale, float alpha, bool current, float reveal, float wipe,
++                            float blur, float glowMul, bool dots) {
++  std::string text = dots ? std::string("•   •   •") : lineText(i);
+   if (text.empty() || alpha <= 0.003F) return;
++  const bool interlude = dots || (current && text == "♪");
++  if (interlude) {
++    text = "•   •   •";
++    wipe = -1.0F;
++  }
+   const TextConfig& look = m_cfg.look;
+-  const bool letters = current && (movesLetters(look) || reveal < 1);
++  const bool letters = (current && (movesLetters(look) || reveal < 1)) || interlude;
+   const int maxLines = m_cfg.layout == "lines" && !current ? 1 : 2;
+   TextFx& fx = fxFor(i);
+   // the box's width wraps it; the height is what the layout gives a line
+   fx.layout(text, m_style, ctx.w, ctx.h, ctx.scale, 0.04F, letters, m_size, maxLines);
+   const size_t n = fx.units().size();
+   m_motion.assign(n, TextFxMotion{});
+-  if (current) {
++  if (interlude) {
++    size_t dotIdx = 0;
++    for (size_t k = 0; k < n; ++k) {
++      if (fx.units()[k].blank) continue;
++      const double phase = m_now * 3.0 - static_cast<double>(dotIdx) * 0.75;
++      const float wave = static_cast<float>(0.5 + 0.5 * std::sin(phase));
++      m_motion[k].scale *= 0.85F + 0.35F * wave;
++      m_motion[k].alpha *= 0.40F + 0.60F * wave;
++      m_motion[k].glow *= (0.70F + 0.90F * wave) * glowMul;
++      m_motion[k].dy += -0.05F * m_size * wave;
++      ++dotIdx;
++    }
++  } else if (current) {
+     const double t = m_now * look.speed;
+     animateUnits(look.animation, t, fx.units(), fx.size(), m_motion);
+     reactUnits(look.react, m_beat, m_bands, fx, m_motion);
+@@ -211,14 +333,17 @@ void LyricsWidget::drawLine(const DrawContext& ctx, int i, float dy, float scale
+   for (auto& m : m_motion) {
+     m.dy += dy;
+     m.alpha *= alpha;
++    m.blur = blur;
++    if (!interlude) m.glow *= glowMul;
+   }
+   const auto hue = static_cast<float>(std::fmod(m_now * 0.12 * look.speed, 1.0));
+   fx.draw(ctx, m_motion, hue, static_cast<float>(look.opacity), wipe);
+ }
+ 
+ void LyricsWidget::draw(const DrawContext& ctx) {
++  m_hits.clear();
+   if (m_mode == Mode::None || m_idx < 0) {
+-    // before the first line: in three lines, the first one waits below
++    // before the first line: in three lines, the interlude dots wait at center with line 0 below
+     if (m_mode == Mode::None || m_cfg.layout != "lines" || m_lines.empty()) return;
+   }
+   for (auto& [i, fx] : m_fx) fx->collect();
+@@ -226,17 +351,39 @@ void LyricsWidget::draw(const DrawContext& ctx) {
+   const double e = ease((m_now - m_changedAt) / kChange);
+   const bool step = m_prev >= 0 && std::abs(m_idx - m_prev) == 1;  // a seek jumps, it does not scroll
+   if (m_cfg.layout == "lines" && m_mode != Mode::Single) {
+-    // three lines that scroll: the one being sung in the middle, the others smaller and faint
+-    m_size = std::min(H / 5.2F, ctx.w / 9.0F);
+-    const float D = m_size * 1.62F;
++    // Beautiful Lyrics style: 5-line viewport, spring scroll, luminous word-wiped active line,
++    // depth-of-field blur on surrounding lines, and click-to-seek hit rects.
++    m_size = std::min(H / 6.2F, ctx.w / 10.5F);
++    const float D = m_size * 1.95F;
++    if (m_idx < 0) {
++      drawLine(ctx, -1, 0.0F, 1.0F + 0.03F * static_cast<float>(m_beat), 1.0F, true, 1.0F, -1.0F, 0.0F,
++               1.0F + 0.35F * static_cast<float>(m_beat), true);
++    }
+     for (int k = m_idx - 2; k <= m_idx + 2; ++k) {
+       double off = k - m_idx;
+       if (step && e < 1) off += (1 - e) * (m_idx - m_prev);
+       const double d = std::abs(off);
+-      if (d >= 2) continue;
+-      const auto scale = static_cast<float>(1 - 0.36 * std::min(d, 1.0));
+-      const auto alpha = static_cast<float>(d <= 1 ? 1 - 0.58 * d : 0.42 * (2 - d));
+-      drawLine(ctx, k, static_cast<float>(off) * D, scale, alpha, k == m_idx, 1, -1);
++      if (d >= 2.35) continue;
++      if (k >= 0 && k < static_cast<int>(m_lines.size())) {
++        const float top = std::clamp(H / 2 + static_cast<float>(off) * D - D * 0.45F, 0.0F, H);
++        const float bot = std::clamp(H / 2 + static_cast<float>(off) * D + D * 0.45F, 0.0F, H);
++        if (bot - top > 4.0F) m_hits.push_back({k, {0.0F, top, ctx.w, bot - top}});
++      }
++      if (k == m_idx) {
++        const float activeScale = 1.0F + 0.03F * static_cast<float>(m_beat);
++        const float activeGlow = 1.0F + 0.35F * static_cast<float>(m_beat);
++        drawLine(ctx, k, static_cast<float>(off) * D, activeScale, 1.0F, true, 1.0F, computeWipe(), 0.0F, activeGlow);
++      } else {
++        float scale = static_cast<float>(d <= 1.0 ? 1.0 - 0.22 * d : 0.78 - 0.14 * std::min(d - 1.0, 1.0));
++        float alpha = static_cast<float>(d <= 1.0 ? 1.0 - 0.50 * d : std::max(0.0, 0.50 * (2.35 - d) / 1.35));
++        float blur = static_cast<float>(std::clamp(d * 1.9, 0.0, 4.2));
++        if (k == m_hoverIdx) {
++          blur = 0.0F;
++          alpha = std::max(alpha, 0.88F);
++          scale = std::min(0.95F, scale + 0.06F);
++        }
++        drawLine(ctx, k, static_cast<float>(off) * D, scale, alpha, false, 1.0F, -1.0F, blur, 0.0F);
++      }
+     }
+     return;
+   }
+@@ -267,36 +414,7 @@ void LyricsWidget::draw(const DrawContext& ctx) {
+     if (tr == "typewriter") reveal = static_cast<float>(smooth(0.15, 1, t));
+     else alpha = static_cast<float>(in);
+   }
+-  float wipe = -1;
+-  if (karaoke && m_idx >= 0 && m_idx < static_cast<int>(m_lines.size())) {
+-    const double from = m_lines[static_cast<size_t>(m_idx)].ms / 1000.0;
+-    const size_t nx = static_cast<size_t>(m_idx) + 1;
+-    const double to = nx < m_lines.size() ? m_lines[nx].ms / 1000.0 : from + kLastLine;
+-    const LyricLine& line = m_lines[static_cast<size_t>(m_idx)];
+-    if (!line.words.empty()) {
+-      // word by word (enhanced LRC): the light reaches each word as it is sung
+-      // (a share of the line's letters, not of its width: close enough)
+-      auto letters = [&](int bytes) {
+-        int n = 0;
+-        for (int k = 0; k < bytes && k < static_cast<int>(line.text.size()); ++k) n += (static_cast<unsigned char>(line.text[k]) & 0xC0) != 0x80;
+-        return n;
+-      };
+-      const double total = std::max(1, letters(static_cast<int>(line.text.size())));
+-      const double ms = m_pos * 1000;
+-      double lit = 0;
+-      for (size_t k = 0; k < line.words.size(); ++k) {
+-        const double t0 = line.words[k].first, t1 = k + 1 < line.words.size() ? line.words[k + 1].first : to * 1000;
+-        if (ms < t0) break;
+-        const double a = letters(line.words[k].second);
+-        const double z = k + 1 < line.words.size() ? letters(line.words[k + 1].second) : total;
+-        lit = a + (z - a) * std::clamp((ms - t0) / std::max(60.0, t1 - t0), 0.0, 1.0);
+-      }
+-      wipe = static_cast<float>(std::clamp(lit / total, 0.0, 1.0));
+-    } else {
+-      // sung a little ahead of its time, so the light leads the voice
+-      wipe = static_cast<float>(std::clamp((m_pos - from) / std::max(0.2, (to - from) * 0.9), 0.0, 1.0));
+-    }
+-  }
++  const float wipe = karaoke ? computeWipe() : -1.0F;
+   drawLine(ctx, m_idx, dy, scale, alpha, true, reveal, wipe);
+ }
+ 
+diff --git a/src/lyricswidget.hpp b/src/lyricswidget.hpp
+index 103f466..bd3d9a7 100644
+--- a/src/lyricswidget.hpp
++++ b/src/lyricswidget.hpp
+@@ -36,33 +36,47 @@ public:
+   void tick(const TickContext& ctx) override;
+   void draw(const DrawContext& ctx) override;
+   [[nodiscard]] bool animating(const TickContext& ctx) const override;
++  [[nodiscard]] bool visible() const override;
+   [[nodiscard]] double nextWakeup(double now) const override;
+   [[nodiscard]] int fps() const override;
+   [[nodiscard]] bool usesAudio() const override { return m_cfg.look.react != "none"; }
+   [[nodiscard]] bool wantsMedia() const override { return true; }
+   [[nodiscard]] bool wantsLyrics() const override { return true; }
+   [[nodiscard]] Color accent() const override { return m_accent; }
++  [[nodiscard]] std::vector<Rect> inputRects() const override;
++  bool onPointer(const PointerEvent& ev) override;
++  [[nodiscard]] const char* cursor() const override;
+ 
+ private:
+   enum class Mode { None, Synced, Single, Sample };
++  struct HitLine {
++    int idx = -1;
++    Rect r;
++  };
+   [[nodiscard]] std::string lineText(int i) const;
++  [[nodiscard]] float computeWipe() const;
+   TextFx& fxFor(int i);
+-  void drawLine(const DrawContext& ctx, int i, float dy, float scale, float alpha, bool current, float reveal, float wipe);
++  void drawLine(const DrawContext& ctx, int i, float dy, float scale, float alpha, bool current, float reveal, float wipe,
++                float blur = 0.0F, float glowMul = 1.0F, bool dots = false);
+ 
+   LyricsConfig m_cfg;
+   TextFxStyle m_style;
+   Color m_accent;
++  MediaService* m_media = nullptr;
+   Mode m_mode = Mode::None;
+   std::vector<LyricLine> m_lines;  // Synced and Sample: the lines with their times
+   std::string m_single;            // Single: the title, or a note
+   std::string m_track;
+   MediaState::Lyrics m_lyricsState = MediaState::Lyrics::None;
+   bool m_playing = false;
++  bool m_estimated = false;
+   double m_now = 0, m_pos = 0;     // m_pos: seconds into the song (offset applied)
+   int m_idx = -1, m_prev = -1;     // the line being sung, and the one before the change
++  int m_hoverIdx = -1;
+   double m_changedAt = -100;
+   std::map<int, std::unique_ptr<TextFx>> m_fx;  // by line
+   std::vector<TextFxMotion> m_motion;
++  std::vector<HitLine> m_hits;
+   std::vector<float> m_bands;
+   double m_beat = 0;
+   uint64_t m_kicks = 0;
+diff --git a/src/media.cpp b/src/media.cpp
+index 87586e8..554e7f2 100644
+--- a/src/media.cpp
++++ b/src/media.cpp
+@@ -90,6 +90,20 @@ bool accentOf(GdkPixbuf* pb, Color& out) {
+   return true;
+ }
+ 
++std::string trimAscii(std::string_view sv) {
++  const auto b = sv.find_first_not_of(" \t\r\n");
++  if (b == std::string_view::npos) return {};
++  const auto e = sv.find_last_not_of(" \t\r\n");
++  return std::string(sv.substr(b, e - b + 1));
++}
++
++bool iequals(std::string_view a, std::string_view b) {
++  if (a.size() != b.size()) return false;
++  for (size_t i = 0; i < a.size(); ++i)
++    if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i]))) return false;
++  return true;
++}
++
+ // "[mm:ss.xx]" stamps (one or more) before a line's words. Read by hand, with
+ // every number and every line kept short: the text comes from anyone who
+ // published to LRCLIB.
+@@ -165,6 +179,48 @@ struct LyricsResult {
+   std::string plain;
+ };
+ 
++std::string lrcTimeStr(int ms, char open, char close) {
++  ms = std::max(0, ms);
++  const int total = ms / 1000;
++  return std::format("{}{}:{:02d}.{:02d}{}", open, total / 60, total % 60, (ms / 10) % 100, close);
++}
++
++std::string lrcmuxToLrc(const nlohmann::json& rows) {
++  if (!rows.is_array()) return {};
++  std::string out;
++  for (const auto& row : rows) {
++    if (!row.is_object()) continue;
++    const int start = row.value("start", 0);
++    std::string line;
++    if (row.contains("words") && row["words"].is_array() && !row["words"].empty()) {
++      for (const auto& w : row["words"]) {
++        if (!w.is_object()) continue;
++        std::string t = w.value("text", std::string{});
++        const auto b = t.find_first_not_of(" \t\r\n"), e = t.find_last_not_of(" \t\r\n");
++        if (b == std::string::npos) continue;
++        t = t.substr(b, e - b + 1);
++        if (!line.empty()) line += ' ';
++        line += lrcTimeStr(w.value("start", 0), '<', '>') + t;
++      }
++    }
++    if (line.empty()) {
++      std::string t = row.value("text", std::string{});
++      const auto b = t.find_first_not_of(" \t\r\n"), e = t.find_last_not_of(" \t\r\n");
++      if (b != std::string::npos) line = t.substr(b, e - b + 1);
++    }
++    if (!line.empty()) {
++      if (!out.empty()) out += '\n';
++      out += lrcTimeStr(start, '[', ']') + line;
++    }
++  }
++  return out;
++}
++
++bool isNeteasePlaceholder(const std::string& lrc) {
++  if (lrc.empty() || lrc.size() > 4096) return false;
++  return lrc.find("纯音乐") != std::string::npos || lrc.find("暂无歌词") != std::string::npos;
++}
++
+ bool fromRecord(const nlohmann::json& r, LyricsResult& out) {
+   if (!r.is_object()) return false;
+   if (r.value("instrumental", false)) {
+@@ -341,6 +397,29 @@ int callAsync(sd_bus* bus, const char* dest, const char* path, const char* iface
+ 
+ std::vector<LyricLine> parseLrc(const std::string& text) { return parseLrcImpl(text); }
+ 
++std::pair<std::string, std::string> cleanTrackQuery(const std::string& title, const std::string& artist) {
++  std::string t = trimAscii(title);
++  std::string a = trimAscii(artist);
++  if (a.size() > 8 && iequals(std::string_view(a).substr(a.size() - 8), " - Topic")) a = trimAscii(std::string_view(a).substr(0, a.size() - 8));
++  if (a.empty()) {
++    for (const std::string_view sep : {" - ", " — ", " – "}) {
++      const size_t pos = t.find(sep);
++      if (pos != std::string::npos && pos > 0 && pos + sep.size() < t.size()) {
++        a = trimAscii(std::string_view(t).substr(0, pos));
++        t = trimAscii(std::string_view(t).substr(pos + sep.size()));
++        break;
++      }
++    }
++  }
++  const std::string origT = t;
++  static const std::regex kNoise(
++      R"(\s*[\(\[]\s*(?:official(?:\s+(?:music|lyric|audio))?(?:\s+video|\s+audio)?|lyric(?:s)?(?:\s+video)?|audio|visualizer|m/?v|hd|4k|live|topic)\s*[\)\]])",
++      std::regex::icase);
++  t = trimAscii(std::regex_replace(t, kNoise, ""));
++  if (t.empty()) t = origT;
++  return {t, a};
++}
++
+ std::string lrcBeside(const std::string& trackUrl) {
+   const std::string path = artPath(trackUrl);  // file:// or a plain path; never http
+   if (path.empty()) return {};
+@@ -598,7 +677,7 @@ void MediaService::onPlayerReply(sd_bus_message* m) {
+   }
+   MediaState s{};
+   s.present = true;
+-  // keep the current cover texture/palette while apply() decides whether it changed
++  // keep the current cover texture/palette/lyrics while apply() decides whether it changed
+   s.cover = m_state.cover;
+   s.coverW = m_state.coverW;
+   s.coverH = m_state.coverH;
+@@ -606,6 +685,8 @@ void MediaService::onPlayerReply(sd_bus_message* m) {
+   s.hasAccent = m_state.hasAccent;
+   s.palette = m_state.palette;
+   s.lyrics = m_state.lyrics;
++  s.lines = m_state.lines;
++  s.plain = m_state.plain;
+   std::string artists, busName, trackId;
+   if (sd_bus_message_enter_container(m, 'a', "{sv}") < 0) return;
+   while (sd_bus_message_enter_container(m, 'e', "sv") > 0) {
+@@ -622,6 +703,7 @@ void MediaService::onPlayerReply(sd_bus_message* m) {
+       if (k == "title") s.title = sv;
+       else if (k == "album") s.album = sv;
+       else if (k == "art_url") s.artUrl = sv;
++      else if (k == "track_url" || k == "url") s.url = sv;
+       else if (k == "identity") s.identity = sv;
+       else if (k == "desktop_entry") s.desktopEntry = sv;
+       else if (k == "playback_status") s.playing = sv == "Playing";
+@@ -634,11 +716,10 @@ void MediaService::onPlayerReply(sd_bus_message* m) {
+       else if (k == "can_go_previous") s.canPrev = v;
+       else if (k == "can_pause" || k == "can_play") s.canToggle = s.canToggle || v;
+       else if (k == "can_seek") s.canSeek = v;
+-    } else if (contents && std::string_view(contents) == "x") {
+-      int64_t v = 0;
+-      sd_bus_message_read(m, "v", "x", &v);
+-      if (k == "length_us") s.lengthUs = v;
+-      else if (k == "position_us") s.positionUs = v;
++    } else if (k == "length_us") {
++      s.lengthUs = readNumber(m, contents);
++    } else if (k == "position_us") {
++      s.positionUs = readNumber(m, contents);
+     } else if (contents && std::string_view(contents) == "as") {
+       sd_bus_message_enter_container(m, 'v', "as");
+       sd_bus_message_enter_container(m, 'a', "s");
+@@ -660,12 +741,16 @@ void MediaService::onPlayerReply(sd_bus_message* m) {
+ void MediaService::apply(MediaState s, const std::string& busName, const std::string& trackId) {
+   s.present = true;
+   s.positionAt = nowSeconds();
+-  s.trackKey = busName + "|" + trackId + "|" + s.title;
++  const std::string trackPrefix = busName + "|" + trackId + "|" + s.title;
++  const std::string oldPrefix = m_state.trackKey.substr(0, std::min(m_state.trackKey.size(), trackPrefix.size()));
++  s.trackKey = trackPrefix + "|" + s.artist;
+   const bool trackChanged = s.trackKey != m_state.trackKey;
++  const bool keepSynced = m_state.lyrics == MediaState::Lyrics::Synced && !m_state.lines.empty() && trackPrefix == oldPrefix;
+   const bool changed = trackChanged || s.playing != m_state.playing || s.present != m_state.present ||
+                        s.canNext != m_state.canNext || s.canPrev != m_state.canPrev || s.lengthUs != m_state.lengthUs;
+   m_state = std::move(s);
+-  if (trackChanged) onTrackChanged();
++  if (trackChanged && !keepSynced) onTrackChanged();
++  else if (m_wantLyrics && m_state.lyrics == MediaState::Lyrics::None && !m_state.title.empty() && m_lyricsFor.empty()) fetchLyrics();
+   syncCover();
+   if (changed) ++m_generation;
+   if (m_state.playing) m_nextPoll = std::min(m_nextPoll, nowSeconds() + 1.0);
+@@ -1055,17 +1140,19 @@ void MediaService::uploadPending() {
+ }
+ 
+ void MediaService::fetchLyrics() {
+-  const std::string key = m_state.artist + "\n" + m_state.title;
+-  if (key == m_lyricsFor || m_state.title.empty()) return;
++  const auto [cleanTitle, cleanArtist] = cleanTrackQuery(m_state.title, m_state.artist);
++  const std::string key = cleanArtist + "\n" + cleanTitle;
++  if (key == m_lyricsFor || cleanTitle.empty()) return;
+   m_lyricsFor = key;
+   m_state.lyrics = MediaState::Lyrics::Searching;
+-  const std::string title = m_state.title, artist = m_state.artist, album = m_state.album;
++  const std::string title = cleanTitle, artist = cleanArtist, rawTitle = m_state.title, album = m_state.album;
+   const int64_t lengthUs = m_state.lengthUs;
+   const std::string lrc = lrcBeside(m_state.url);
+-  m_jobs.run([this, key, title, artist, album, lengthUs, lrc]() -> Jobs::Done {
+-    const std::string file = cacheDir("lyrics") + "/" + hashOf(key) + ".json";
++  m_jobs.run([this, key, title, artist, rawTitle, album, lengthUs, lrc]() -> Jobs::Done {
++    const std::string file = cacheDir("lyrics") + "/" + hashOf("v3:" + key) + ".json";
+     LyricsResult res;
+     bool ok = false;
++    bool cachedHit = false;
+     // a .lrc beside a local track comes first: no network, and it may time each word
+     if (!lrc.empty()) {
+       const std::string text = readRegularFile(lrc, 1u << 20);
+@@ -1086,28 +1173,70 @@ void MediaService::fetchLyrics() {
+     std::string cached = readFile(file);
+     if (!cached.empty()) {
+       try {
+-        ok = fromRecord(nlohmann::json::parse(cached), res) || true;
++        auto cj = nlohmann::json::parse(cached);
++        if (cj.is_object() && cj.empty()) {
++          // expire negative cache entries after 120 seconds so transient failures or late metadata recover
++          std::error_code ec;
++          const auto age = fs::file_time_type::clock::now() - fs::last_write_time(file, ec);
++          if (!ec && age < std::chrono::seconds(120)) cachedHit = true;
++        } else {
++          ok = fromRecord(cj, res);
++          cachedHit = ok;
++        }
+       } catch (...) {
+-        ok = false;
++        cachedHit = false;
+       }
+     }
+-    if (!ok) {
++    if (!cachedHit) {
+       const std::string q = "track_name=" + urlEncode(title) + "&artist_name=" + urlEncode(artist);
+-      std::string url = "https://lrclib.net/api/get?" + q;
+-      if (!album.empty()) url += "&album_name=" + urlEncode(album);
+-      if (lengthUs > 0) url += "&duration=" + std::to_string(static_cast<long>(std::lround(lengthUs / 1e6)));
+       std::string body;
+       nlohmann::json record;
+-      if (httpGet(url, body)) {
+-        try {
+-          record = nlohmann::json::parse(body);
+-          ok = fromRecord(record, res);
+-        } catch (...) {
++
++      // 1) lrcmux word-timed lyrics (best for karaoke sweep)
++      {
++        const std::string baseMux =
++            "https://api.lrcmux.dev/get?format=json&level=word&title=" + urlEncode(title) + "&artist=" + urlEncode(artist);
++        std::vector<std::string> muxUrls;
++        if (lengthUs > 0) muxUrls.push_back(baseMux + "&duration=" + std::to_string(static_cast<long>(std::lround(lengthUs / 1e6))));
++        muxUrls.push_back(baseMux);
++        for (const auto& muxUrl : muxUrls) {
++          body.clear();
++          if (!httpGet(muxUrl, body, 4)) continue;
++          try {
++            auto j = nlohmann::json::parse(body);
++            if (j.is_object() && j.contains("lines")) {
++              const std::string lrcStr = lrcmuxToLrc(j["lines"]);
++              auto lines = parseLrcImpl(lrcStr);
++              if (!lines.empty()) {
++                res.kind = MediaState::Lyrics::Synced;
++                res.lines = std::move(lines);
++                record = {{"syncedLyrics", lrcStr}};
++                ok = true;
++                break;
++              }
++            }
++          } catch (...) {
++          }
+         }
+       }
++
++      // 2) LRCLIB exact /api/get and /api/search fallback
+       if (!ok) {
++        std::string url = "https://lrclib.net/api/get?" + q;
++        if (!album.empty()) url += "&album_name=" + urlEncode(album);
++        if (lengthUs > 0) url += "&duration=" + std::to_string(static_cast<long>(std::lround(lengthUs / 1e6)));
+         body.clear();
+-        if (httpGet("https://lrclib.net/api/search?" + q, body)) {
++        if (httpGet(url, body, 6)) {
++          try {
++            record = nlohmann::json::parse(body);
++            ok = fromRecord(record, res);
++          } catch (...) {
++          }
++        }
++      }
++      auto searchLrclib = [&](const std::string& qs) {
++        body.clear();
++        if (httpGet("https://lrclib.net/api/search?" + qs, body, 6)) {
+           try {
+             for (auto& r : nlohmann::json::parse(body)) {
+               LyricsResult cand;
+@@ -1120,8 +1249,51 @@ void MediaService::fetchLyrics() {
+           } catch (...) {
+           }
+         }
++      };
++      if (!ok) searchLrclib(q);
++      if (!ok && rawTitle != title && !rawTitle.empty()) searchLrclib("track_name=" + urlEncode(rawTitle) + "&artist_name=" + urlEncode(artist));
++
++      // 3) NetEase Cloud Music fallback (great coverage for JP / Anime / Asian tracks)
++      if (!ok) {
++        const std::vector<std::string> neHdrs = {
++            "User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
++            "Referer: https://music.163.com/",
++        };
++        const std::string query = artist.empty() ? title : (title + " " + artist);
++        body.clear();
++        if (httpGet("https://music.163.com/api/search/get/web?s=" + urlEncode(query) + "&type=1&limit=3", body, 4, 1u << 20, false,
++                    neHdrs)) {
++          try {
++            auto sj = nlohmann::json::parse(body);
++            if (sj.contains("result") && sj["result"].contains("songs") && sj["result"]["songs"].is_array()) {
++              for (const auto& song : sj["result"]["songs"]) {
++                const long long sid = song.value("id", 0LL);
++                if (sid <= 0) continue;
++                std::string lbody;
++                if (!httpGet("https://music.163.com/api/song/lyric?id=" + std::to_string(sid) + "&lv=1&tv=-1", lbody, 4, 1u << 20,
++                             false, neHdrs))
++                  continue;
++                auto lj = nlohmann::json::parse(lbody);
++                if (lj.contains("lrc") && lj["lrc"].is_object() && lj["lrc"].contains("lyric") && lj["lrc"]["lyric"].is_string()) {
++                  const std::string lrcStr = lj["lrc"]["lyric"].get<std::string>();
++                  if (isNeteasePlaceholder(lrcStr)) continue;
++                  auto lines = parseLrcImpl(lrcStr);
++                  if (!lines.empty()) {
++                    res.kind = MediaState::Lyrics::Synced;
++                    res.lines = std::move(lines);
++                    record = {{"syncedLyrics", lrcStr}};
++                    ok = true;
++                    break;
++                  }
++                }
++              }
++            }
++          } catch (...) {
++          }
++        }
+       }
+-      // cache the answer (an empty object records "nothing found")
++
++      // cache the answer (an empty object records "nothing found" for 120 s)
+       writeFileAtomic(file, ok ? record.dump() : std::string("{}"));
+     }
+     return [this, key, res = std::move(res)]() mutable {
+diff --git a/src/media.hpp b/src/media.hpp
+index fd85661..e6637e2 100644
+--- a/src/media.hpp
++++ b/src/media.hpp
+@@ -61,6 +61,7 @@ struct MediaState {
+ 
+ // exposed for tests
+ std::vector<LyricLine> parseLrc(const std::string& text);
++std::pair<std::string, std::string> cleanTrackQuery(const std::string& title, const std::string& artist);
+ // The lyrics file beside a local track ("song.flac" -> "song.lrc"), or "" when
+ // the track is not a local file
+ std::string lrcBeside(const std::string& trackUrl);
+diff --git a/src/net.cpp b/src/net.cpp
+index 0ae1c84..c836d4f 100644
+--- a/src/net.cpp
++++ b/src/net.cpp
+@@ -60,12 +60,15 @@ size_t write(char* p, size_t size, size_t n, void* ud) {
+ }
+ }  // namespace
+ 
+-bool httpGet(const std::string& url, std::string& body, long timeoutSec, size_t maxBytes, bool publicOnly) {
++bool httpGet(const std::string& url, std::string& body, long timeoutSec, size_t maxBytes, bool publicOnly,
++             const std::vector<std::string>& headers) {
+   static std::once_flag init;
+   std::call_once(init, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
+   CURL* c = curl_easy_init();
+   if (!c) return false;
+   Sink sink{&body, maxBytes};
++  curl_slist* hdrs = nullptr;
++  for (const auto& h : headers) hdrs = curl_slist_append(hdrs, h.c_str());
+   curl_easy_setopt(c, CURLOPT_URL, url.c_str());
+   curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, write);
+   curl_easy_setopt(c, CURLOPT_WRITEDATA, &sink);
+@@ -76,11 +79,13 @@ bool httpGet(const std::string& url, std::string& body, long timeoutSec, size_t
+   curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+   curl_easy_setopt(c, CURLOPT_TIMEOUT, timeoutSec);
+   curl_easy_setopt(c, CURLOPT_USERAGENT, kUserAgent);
++  if (hdrs) curl_easy_setopt(c, CURLOPT_HTTPHEADER, hdrs);
+   curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+   if (publicOnly) curl_easy_setopt(c, CURLOPT_OPENSOCKETFUNCTION, openPublic);  // every hop, redirects too
+   const CURLcode rc = curl_easy_perform(c);
+   long status = 0;
+   curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
++  if (hdrs) curl_slist_free_all(hdrs);
+   curl_easy_cleanup(c);
+   return rc == CURLE_OK && status >= 200 && status < 300;
+ }
+diff --git a/src/net.hpp b/src/net.hpp
+index 10eabfc..64e9ab0 100644
+--- a/src/net.hpp
++++ b/src/net.hpp
+@@ -5,6 +5,7 @@
+ 
+ #include <cstddef>
+ #include <string>
++#include <vector>
+ 
+ namespace undershell {
+ 
+@@ -12,7 +13,8 @@ namespace undershell {
+ // limit and a size limit; true for a 2xx answer.
+ // `publicOnly`: refuse to connect to this machine or the local network (for
+ // addresses that came from other programs, like a song's cover art).
+-bool httpGet(const std::string& url, std::string& body, long timeoutSec = 10, size_t maxBytes = 16u << 20, bool publicOnly = false);
++bool httpGet(const std::string& url, std::string& body, long timeoutSec = 10, size_t maxBytes = 16u << 20, bool publicOnly = false,
++             const std::vector<std::string>& headers = {});
+ // A small regular file (not a device, a pipe or a folder), at most `maxBytes`;
+ // "" otherwise.
+ std::string readRegularFile(const std::string& path, size_t maxBytes = 16u << 20);
+diff --git a/src/noctalia.cpp b/src/noctalia.cpp
+index 920d0cf..be062ca 100644
+--- a/src/noctalia.cpp
++++ b/src/noctalia.cpp
+@@ -1,10 +1,12 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ #include "noctalia.hpp"
+ #include "media.hpp"
++#include "net.hpp"
+ 
+ #include <algorithm>
+ #include <filesystem>
+ #include <glib.h>
++#include <nlohmann/json.hpp>
+ #include <regex>
+ #include <toml++/toml.hpp>
+ 
+@@ -52,8 +54,10 @@ bool Noctalia::refreshNoctalia(NoctaliaState& out) {
+   }
+   if (m_warned) US_INFO("Noctalia config available");
+   m_warned = false;
+-  if (exported == m_lastExport && m_lastSource == "noctalia") return false;
++  const std::string livePal = readFile(livePalettePath());
++  if (exported == m_lastExport && livePal == m_lastLivePalette && m_lastSource == "noctalia") return false;
+   m_lastExport = exported;
++  m_lastLivePalette = livePal;
+ 
+   toml::table root;
+   try {
+@@ -216,6 +220,7 @@ void Noctalia::adoptSource(Noctalia&& fresh) {
+   m_base = std::move(fresh.m_base);
+   m_paletteKey = std::move(fresh.m_paletteKey);
+   m_lastExport = std::move(fresh.m_lastExport);
++  m_lastLivePalette = std::move(fresh.m_lastLivePalette);
+   m_lastSource = std::move(fresh.m_lastSource);
+   m_shellKey = std::move(fresh.m_shellKey);
+   m_watchDirs = std::move(fresh.m_watchDirs);
+@@ -283,13 +288,65 @@ bool Noctalia::setScreens(std::map<std::string, std::pair<int, int>> screens) {
+ 
+ 
+ 
+-// Palette roles as Noctalia renders them. Wallpaper themes are regenerated
+-// with Noctalia's own generator; everything else falls back to the gtk4
+-// template output (accent) plus Ryoku's paper-and-ink defaults.
++std::string livePalettePath() {
++  const char* xdg = std::getenv("XDG_CACHE_HOME");
++  return std::string(xdg && *xdg ? xdg : expandHome("~/.cache")) + "/undershell/noctalia-palette.json";
++}
++
++bool parseNoctaliaPaletteJson(const std::string& text, bool dark, std::map<std::string, Color>& out, bool* outDark) {
++  if (text.empty()) return false;
++  const auto j = nlohmann::json::parse(text, nullptr, false);
++  if (!j.is_object()) return false;
++
++  int count = 0;
++  auto extractMap = [&](const nlohmann::json& obj) {
++    if (!obj.is_object()) return;
++    for (auto it = obj.begin(); it != obj.end(); ++it) {
++      if (!it.value().is_string()) continue;
++      const std::string hex = it.value().get<std::string>();
++      if (hex.size() != 7 || hex[0] != '#') continue;
++      std::string k = it.key();
++      if (k.size() > 1 && k[0] == 'm' && std::isupper(static_cast<unsigned char>(k[1]))) {
++        std::string snake;
++        for (char c : k.substr(1)) {
++          if (std::isupper(static_cast<unsigned char>(c)) && !snake.empty()) snake += '_';
++          snake += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++        }
++        k = std::move(snake);
++      }
++      out[k] = Color::fromHex(hex);
++      ++count;
++    }
++  };
++
++  if (j.contains("colors") && j["colors"].is_object()) {
++    if (outDark && j.contains("dark") && j["dark"].is_boolean()) *outDark = j["dark"].get<bool>();
++    extractMap(j["colors"]);
++  } else if (j.contains("dark") || j.contains("light")) {
++    const char* modeKey = dark ? "dark" : "light";
++    const char* altKey = dark ? "light" : "dark";
++    if (j.contains(modeKey) && j[modeKey].is_object()) extractMap(j[modeKey]);
++    else if (j.contains(altKey) && j[altKey].is_object()) extractMap(j[altKey]);
++  } else {
++    extractMap(j);
++  }
++
++  if (count == 0) return false;
++  if (!out.contains("surface_variant") && out.contains("surface_container")) out["surface_variant"] = out["surface_container"];
++  if (!out.contains("outline") && out.contains("outline_variant")) out["outline"] = out["outline_variant"];
++  if (!out.contains("on_surface_variant") && out.contains("on_surface")) out["on_surface_variant"] = out["on_surface"];
++  return true;
++}
++
++// Palette roles as Noctalia renders them. Prefers the live bridge file
++// (`~/.cache/undershell/noctalia-palette.json`) written from Noctalia's own
++// `noctalia.getColor()` API, and falls back cleanly to community JSON (dark/light
++// aware + URL-encoded filename), `noctalia theme`, and gtk4 css.
+ void Noctalia::refreshPalette(NoctaliaState& s) {
+   const bool dark = s.themeMode != "light";
++  const std::string livePal = m_lastLivePalette.empty() ? readFile(livePalettePath()) : m_lastLivePalette;
+   std::string key = s.themeSource + "|" + s.themeScheme + "|" + s.themeMode + "|" + s.defaultWallpaper + "|" +
+-                    s.builtin + "|" + s.communityPalette;
++                    s.builtin + "|" + s.communityPalette + "|" + hashOf(livePal);
+   if (key == m_paletteKey && !s.palette.empty()) return;
+   m_paletteKey = key;
+ 
+@@ -299,54 +356,49 @@ void Noctalia::refreshPalette(NoctaliaState& s) {
+       {"on_surface", Color::fromHex("#f4f1ea")}, {"surface_variant", Color::fromHex("#1a1a1c")},
+       {"outline", Color::fromHex("#5a5650")},   {"error", Color::fromHex("#ff6b6b")},
+   };
+-  std::string css = readFile(expandHome("~/.config/gtk-4.0/noctalia.css"));
+-  static const std::regex kDef(R"(@define-color\s+([\w_]+)\s+(#[0-9a-fA-F]{6}))");
+-  for (std::sregex_iterator it(css.begin(), css.end(), kDef), end; it != end; ++it) {
+-    std::string n = (*it)[1];
+-    Color c = Color::fromHex((*it)[2].str());
+-    if (n == "accent_color") pal["primary"] = c;
+-    if (n == "window_bg_color") pal["surface"] = c;
+-    if (n == "window_fg_color") pal["on_surface"] = c;
+-    if (n == "card_bg_color") pal["surface_variant"] = c;
+-  }
+ 
+-  std::string json;
+-  if (s.themeSource == "wallpaper" && s.defaultWallpaper.starts_with("/")) {  // a path, never something read as an option
+-    gchar* quoted = g_shell_quote(s.defaultWallpaper.c_str());
+-    gchar* scheme = g_shell_quote(s.themeScheme.c_str());
+-    json = runCommand(std::format("noctalia theme {} --scheme {} {}", quoted, scheme, dark ? "--dark" : "--light"), 5);
+-    g_free(quoted);
+-    g_free(scheme);
+-  } else if (s.themeSource == "community" && !s.communityPalette.empty()) {
+-    json = readFile(expandHome("~/.local/state/noctalia/community-palettes/" + s.communityPalette + ".json"));
+-  }
+-  static const std::regex kPair(R"re("([a-z_]+)"\s*:\s*"(#[0-9a-fA-F]{6})")re");
++  bool liveDark = dark;
++  const bool usedLive = parseNoctaliaPaletteJson(livePal, dark, pal, &liveDark);
+   int found = 0;
+-  for (std::sregex_iterator it(json.begin(), json.end(), kPair), end; it != end; ++it) {
+-    pal[(*it)[1].str()] = Color::fromHex((*it)[2].str());
+-    ++found;
+-  }
+-  // community palette files use the v4 "mPrimary" naming
+-  static const std::regex kLegacy(R"re("m([A-Z][A-Za-z]+)"\s*:\s*"(#[0-9a-fA-F]{6})")re");
+-  for (std::sregex_iterator it(json.begin(), json.end(), kLegacy), end; it != end; ++it) {
+-    std::string camel = (*it)[1];
+-    std::string snake;
+-    for (char c : camel) {
+-      if (std::isupper(static_cast<unsigned char>(c)) && !snake.empty()) snake += '_';
+-      snake += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++  if (usedLive) {
++    found = static_cast<int>(pal.size());
++  } else {
++    std::string css = readFile(expandHome("~/.config/gtk-4.0/noctalia.css"));
++    static const std::regex kDef(R"(@define-color\s+([\w_]+)\s+(#[0-9a-fA-F]{6}))");
++    for (std::sregex_iterator it(css.begin(), css.end(), kDef), end; it != end; ++it) {
++      std::string n = (*it)[1];
++      Color c = Color::fromHex((*it)[2].str());
++      if (n == "accent_color") pal["primary"] = c;
++      if (n == "window_bg_color") pal["surface"] = c;
++      if (n == "window_fg_color") pal["on_surface"] = c;
++      if (n == "card_bg_color") pal["surface_variant"] = c;
+     }
+-    pal[snake] = Color::fromHex((*it)[2].str());
+-    ++found;
++
++    std::string json;
++    if (s.themeSource == "wallpaper" && s.defaultWallpaper.starts_with("/")) {  // a path, never something read as an option
++      gchar* quoted = g_shell_quote(s.defaultWallpaper.c_str());
++      gchar* scheme = g_shell_quote(s.themeScheme.c_str());
++      json = runCommand(std::format("noctalia theme {} --scheme {} {}", quoted, scheme, dark ? "--dark" : "--light"), 5);
++      g_free(quoted);
++      g_free(scheme);
++    } else if (s.themeSource == "community" && !s.communityPalette.empty()) {
++      const std::string dir = expandHome("~/.local/state/noctalia/community-palettes/");
++      json = readFile(dir + urlEncode(s.communityPalette) + ".json");
++      if (json.empty()) json = readFile(dir + s.communityPalette + ".json");
++    }
++    if (parseNoctaliaPaletteJson(json, dark, pal)) found = static_cast<int>(pal.size());
+   }
++
+   Color autoAccent;
+-  if (wallpaperAccent(s.defaultWallpaper, autoAccent, s.themeScheme, dark)) {
++  if (wallpaperAccent(s.defaultWallpaper, autoAccent, s.themeScheme, usedLive ? liveDark : dark)) {
+     pal["auto"] = autoAccent;
+   } else {
+     auto it = pal.find("primary");
+     if (it != pal.end()) pal["auto"] = it->second;
+   }
+-  US_INFO("palette: source={} roles={} primary=({:.2f},{:.2f},{:.2f})", s.themeSource.empty() ? s.source : s.themeSource, found, pal["primary"].r,
+-          pal["primary"].g, pal["primary"].b);
++  US_INFO("palette: source={} roles={} primary=({:.2f},{:.2f},{:.2f})",
++          usedLive ? std::string("noctalia-live") : (s.themeSource.empty() ? s.source : s.themeSource), found,
++          pal["primary"].r, pal["primary"].g, pal["primary"].b);
+   s.palette = std::move(pal);
+ }
+ 
+diff --git a/src/noctalia.hpp b/src/noctalia.hpp
+index 8ee97a8..1c51ebf 100644
+--- a/src/noctalia.hpp
++++ b/src/noctalia.hpp
+@@ -87,6 +87,7 @@ private:
+   NoctaliaState m_state;  // with the manual wallpaper over it
+   std::string m_paletteKey;
+   std::string m_lastExport;
++  std::string m_lastLivePalette;
+   std::string m_lastSource;
+   std::string m_shellKey;
+   std::vector<std::string> m_watchDirs;
+@@ -99,5 +100,7 @@ private:
+ };
+ 
+ int fillModeIndex(const std::string& s);
++std::string livePalettePath();
++bool parseNoctaliaPaletteJson(const std::string& text, bool dark, std::map<std::string, Color>& out, bool* outDark = nullptr);
+ 
+ }  // namespace undershell
+diff --git a/src/textfx.cpp b/src/textfx.cpp
+index eaa115b..cc5745a 100644
+--- a/src/textfx.cpp
++++ b/src/textfx.cpp
+@@ -53,6 +53,7 @@ uniform vec4 u_shC;
+ uniform vec2 u_depth;     // the extrusion's far end, logical px
+ uniform vec4 u_depthC;
+ uniform float u_chroma;
++uniform float u_blur;
+ uniform float u_alpha;
+ uniform float u_lod;      // drawn smaller than it was rasterised: read a smaller mipmap
+ uniform float u_wipe;     // karaoke: how much of the text is sung, in reading order (< 0: off)
+@@ -98,7 +99,7 @@ void main() {
+     vec4 col = vec4(0.0);
+     if (u_pass == 0) {
+         if (u_shC.a > 0.0) {
+-            float a = soft(uv - toUv(u_shOff), u_shR) * u_shC.a;
++            float a = soft(uv - toUv(u_shOff), u_shR + u_blur) * u_shC.a;
+             col = vec4(u_shC.rgb * a, a);
+         }
+         if (u_depthC.a > 0.0) {
+@@ -124,7 +125,9 @@ void main() {
+         vec3 c = u_c1.rgb;
+         if (u_fill == 1) c = mix(u_c1.rgb, u_c2.rgb, clamp(dot(v_block - 0.5, u_dir) + 0.5, 0.0, 1.0));
+         else if (u_fill == 2) c = hsv(fract(v_block.x * 0.85 + v_block.y * 0.15 - u_hue), 0.62, 1.0);
+-        float a = A(uv, 0.0);
++        float a = u_blur > 0.0
++            ? clamp(soft(uv, u_blur) * 0.65 + soft(uv, u_blur * 1.9) * 0.35, 0.0, 1.0)
++            : A(uv, 0.0);
+         if (u_chroma > 0.0) {
+             // the red and the cyan pulled apart
+             float r = A(uv + toUv(vec2(u_chroma, 0.0)), 0.0), b = A(uv - toUv(vec2(u_chroma, 0.0)), 0.0);
+@@ -135,10 +138,14 @@ void main() {
+         }
+     }
+     if (u_wipe >= 0.0) {
+-        // what is still to be sung, faint (its outline and glow too): line by line, left to right
++        // what is still to be sung, faint with a luminous leading edge: line by line, left to right
+         float line = min(floor(clamp(v_block.y, 0.0, 0.999) * u_lines), u_lines - 1.0);
+         float r = (line + clamp(v_block.x, 0.0, 1.0)) / u_lines;
+-        col *= mix(1.0, 0.3, smoothstep(u_wipe - 0.006, u_wipe + 0.006, r));
++        float unsung = smoothstep(u_wipe - 0.025, u_wipe + 0.025, r);
++        float crest = exp(-pow((r - u_wipe) / 0.045, 2.0)) * (1.0 - step(0.995, u_wipe)) * step(0.005, u_wipe);
++        vec3 glowTint = (u_glowC.r + u_glowC.g + u_glowC.b > 0.01) ? u_glowC.rgb : u_c2.rgb;
++        col.rgb += col.a * glowTint * crest * 0.45;
++        col *= mix(1.0, 0.36, unsung);
+     }
+     fragColor = col * u_alpha;
+ }
+@@ -323,6 +330,7 @@ void TextFx::draw(const DrawContext& ctx, const std::vector<TextFxMotion>& motio
+       glUniform2f(m_prog.uniform("u_quad"), img.quadW, img.quadH);
+       glUniform1f(m_prog.uniform("u_glowA"), m_st.glow > 0 ? static_cast<float>(m_st.glow) * mo.glow : 0.0F);
+       glUniform1f(m_prog.uniform("u_chroma"), mo.chroma);
++      glUniform1f(m_prog.uniform("u_blur"), mo.blur);
+       glUniform1f(m_prog.uniform("u_lod"), mo.scale < 0.95F ? std::log2(1 / std::max(0.05F, mo.scale)) : 0.0F);
+       glUniform1f(m_prog.uniform("u_alpha"), opacity * mo.alpha);
+       drawUnitQuad();
+diff --git a/src/textfx.hpp b/src/textfx.hpp
+index a37719f..39a31d3 100644
+--- a/src/textfx.hpp
++++ b/src/textfx.hpp
+@@ -48,6 +48,7 @@ struct TextFxMotion {
+   float scale = 1, turn = 0;  // turn: radians, clockwise
+   float alpha = 1, glow = 1;  // multipliers
+   float chroma = 0;           // red/cyan split, logical px
++  float blur = 0;             // depth-of-field blur radius, logical px
+   bool shown = true;
+ };
+ 
+diff --git a/tests/test_media.cpp b/tests/test_media.cpp
+index 0af70ca..55e8b70 100644
+--- a/tests/test_media.cpp
++++ b/tests/test_media.cpp
+@@ -1,6 +1,7 @@
+ // Media feed helpers: LRC parsing and Ryoku's album accent.
+ #include "check.hpp"
+ #include "media.hpp"
++#include "noctalia.hpp"
+ 
+ #include <gdk-pixbuf/gdk-pixbuf.h>
+ 
+@@ -135,5 +136,34 @@ int main() {
+     CHECK(asU == 4294967291LL);
+   }
+ 
++  // cleanTrackQuery: splits Artist - Title and strips YouTube suffixes
++  {
++    const auto q1 = cleanTrackQuery("Artist - Song (Official Music Video)", "");
++    CHECK(q1.first == "Song" && q1.second == "Artist");
++    const auto q2 = cleanTrackQuery("Tarot", ".Feast - Topic");
++    CHECK(q2.first == "Tarot" && q2.second == ".Feast");
++    const auto q3 = cleanTrackQuery("Plain Title", "Plain Artist");
++    CHECK(q3.first == "Plain Title" && q3.second == "Plain Artist");
++  }
++
++  // parseNoctaliaPaletteJson: live bridge + dark/light mode isolation
++  {
++    std::map<std::string, Color> pal;
++    bool darkFlag = false;
++    const std::string liveJson = R"({"dark":true,"colors":{"primary":"#c4a7e7","tertiary":"#9ccfd8","surface_container":"#26233a"}})";
++    CHECK(parseNoctaliaPaletteJson(liveJson, true, pal, &darkFlag));
++    CHECK(darkFlag == true);
++    CHECK(pal["primary"] == Color::fromHex("#c4a7e7"));
++    CHECK(pal["tertiary"] == Color::fromHex("#9ccfd8"));
++    CHECK(pal["surface_variant"] == Color::fromHex("#26233a"));
++
++    std::map<std::string, Color> v2Dark, v2Light;
++    const std::string v2Json = R"({"version":2,"dark":{"primary":"#c4a7e7","on_surface":"#e0def4"},"light":{"primary":"#907aa9","on_surface":"#575279"}})";
++    CHECK(parseNoctaliaPaletteJson(v2Json, true, v2Dark));
++    CHECK(v2Dark["primary"] == Color::fromHex("#c4a7e7"));
++    CHECK(parseNoctaliaPaletteJson(v2Json, false, v2Light));
++    CHECK(v2Light["primary"] == Color::fromHex("#907aa9"));
++  }
++
+   return TEST_RESULT();
+ }

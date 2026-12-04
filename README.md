@@ -9,14 +9,18 @@ Layout mirrors `$HOME` so restoring is a copy, not a puzzle:
 | --- | --- |
 | `config/` | `~/.config/` |
 | `home/` | `~/` (`.zshrc`, `.zshenv`, `.zprofile`, `.gitconfig`, `.Xresources`) |
+| `share/` | `~/.local/share/` (local Noctalia plugins such as `noctalia-local-plugins/`) |
 | `state/` | `~/.local/state/` (Noctalia `settings.toml`, `state.toml`, `wallpaper_shuffle.json`) |
 | `themes/` | `~/.themes/` |
 | `system/` | `/` — the small system layer (see `system/README.md`) |
+
+Helper directories (`patches/`, `scripts/`) stay in the repo root and are used on demand (`scripts/install-undershell.sh`, `scripts/wallpapers.sh`).
 
 ## What's inside
 
 - **Niri**: `config.kdl` + `noctalia.kdl`
 - **Noctalia**: shell config (`config.toml`) and restorable state
+- **Desktop music (`local/glassy-music` + `undershell`)**: flexible Noctalia desktop widgets (`visualizer`, `lyrics`, `player`) backed by patched GLES 3 `undershell` (`patches/undershell-glassy-music.patch` + `scripts/install-undershell.sh`) for Beautiful Lyrics styling, 3D wallpaper depth, and live Noctalia palette sync
 - **Terminal / TUI**: `kitty/`, `btop/`, `fastfetch/`, `zathura/`, `starship.toml`, `fontconfig/`
 - **Toolkit theming**: `gtk-3.0/`, `gtk-4.0/`, `Kvantum/`, `qt5ct/`, `qt6ct/`, `themes/Flat-Remix-*`
 - **Xdg glue**: portals conf, `mimeapps.list`, `user-dirs.dirs`, `xdg-terminals.list`
@@ -76,6 +80,7 @@ Package sets are curated, not a dump of `pacman -Qqe`:
    Context7 MCP header.
 6. **Shell.** `chsh -s /usr/bin/zsh`. oh-my-zsh and the `zsh-autosuggestions`
    and `zsh-syntax-highlighting` plugins are cloned by `install.sh` automatically.
+7. **Desktop music & Noctalia plugins.** If `./install.sh` was run with `--no-packages`, build and enable patched `undershell` with `./scripts/install-undershell.sh` and `systemctl --user enable --now undershell.service`. Then sync Noctalia's remote plugin catalogs: `noctalia msg plugins update official && noctalia msg plugins update community`.
 
 ### Make it yours
 
@@ -92,6 +97,7 @@ Package sets are curated, not a dump of `pacman -Qqe`:
   blur/glass dan struktur keybind Niri yang jadi dasar `config/niri/config.kdl`.
   Repo ini adalah adaptasi untuk satu panel laptop + Noctalia v5, bukan karya
   orisinal untuk bagian tata letaknya.
+- [EternalSelf-2328/undershell](https://github.com/EternalSelf-2328/undershell) — engine GLES 3 desktop widgets (`visualizer`, `lyrics`, `now_playing`, dan 3D depth mask) yang dipatch di `patches/undershell-glassy-music.patch`.
 
 ## Deliberately excluded
 

@@ -1,0 +1,12 @@
+[[plugin]]
+id = "local/glassy-music"
+name = "Glassy Music"
+version = "1.0.0"
+updated_at = 1796370000
+added_at = 1796370000
+author = "local"
+license = "GPL-3.0-or-later"
+icon = "music"
+description = "Flexible desktop Audio Visualizer, Beautiful Lyrics, and Now Playing widgets powered by undershell GLES 3, synced live with your Noctalia theme."
+plugin_api = 51
+tags = ["audio", "desktop", "music", "lyrics"]
